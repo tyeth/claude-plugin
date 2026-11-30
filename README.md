@@ -60,7 +60,10 @@ About everything the app's commands cover:
 - trace a background image into stitches;
 - check for stitch problems;
 - export a machine file (DST, PES, JEF, EXP, VP3 and more) into a folder you
-  choose, save the project, and import SVG, DXF and machine files.
+  choose, save the project, and import SVG, DXF and machine files;
+- convert an SVG made by zigzag into a project with its satins, angles,
+  spacing, underlay and sewing order intact, and turn a project back into a
+  zigzag SVG. This needs Python 3.8 or newer.
 
 The list comes from the app itself, so it grows as the app does. The fabric is
 set in the app only.
@@ -113,6 +116,7 @@ bin/stitchslop-bridge             the launcher (POSIX sh): finds Node, or fetche
 bridge/stitchslop-bridge.mjs      the bridge. Zero dependencies, Node 18+
 skills/design/                    how to connect, and how to work on a design
 skills/connect/                   /stitchslop:connect [the pasted line]
+skills/convert/                   zigzag SVG <-> .stitchslop project (Python 3.8+, stdlib only)
 test/                             the plugin's tests, and a stand-in tab
 ```
 
@@ -163,6 +167,7 @@ one by one; anything else of the same shape is treated as real.
 
 ```
 npm test                  # the plugin's own tests, on ports 8797-8798 with a temp config dir
+npm run test:convert      # the zigzag converter (Python): python3 -m unittest discover -s test -p "*_test.py"
 node test/fake-tab.mjs    # a stand-in tab: --token or --secret, --utter "…", --voice-on-after N
 ```
 

@@ -292,6 +292,11 @@ since then.
       list, attach it too:
       `also: [{path: "logo.inf", fileArg: "sidecar.data", nameArg: "sidecar.name"}]`;
     - a project: `command: "project.open"`, `fileArg: "text"`, `as: "text"`.
+    - **an SVG made by zigzag** (its `<svg>` has `data-zigzag`, and its ids
+      look like `trace_3_fill_a=-18_o=7`): Import would keep only its shapes.
+      Convert it with the `stitchslop:convert` skill first, then open the
+      project. That skill also turns a project back into an SVG, which the
+      Export menu can't.
 
     Use only files the user pointed you at.
   - **Out: `call_to_files`**, with the folder the user wants:

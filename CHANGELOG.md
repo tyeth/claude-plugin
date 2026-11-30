@@ -27,6 +27,22 @@ The first release.
   `call` (with `--file`, `--file-text`, `--out`, `--save` and `--raw`), `pair`,
   `listen` and `install-runtime`.
 - **Skills:** `design`, for working on a design honestly, and `connect`.
+- **`convert`: zigzag SVGs in and out.** Import keeps only a zigzag SVG's
+  shapes. The converter reads each shape's settings as zigzag itself does,
+  following zigzag's source:
+  - all 13 stitch types, and the flags;
+  - angle, spacing, stitch length, pull compensation, passes and underlay;
+  - outlines, which are always sewn, with their own `stroke.` settings;
+  - settings inherited from groups;
+  - hide, lock, trim-before, start and end points, thread and sewing order.
+
+  It writes them as a `.stitchslop` project, and turns projects back into
+  SVGs that zigzag's own `zigzag info` reads.
+  - What has no equivalent is reported and kept for the way back, so ids,
+    prompts and header survive opening and downloading in the app.
+  - Stitch Slop-only settings ride in `data-stitchslop`, so project → SVG →
+    project is exact.
+  - Python 3.8+, standard library only. Tests: `npm run test:convert`.
 - **No Node.js needed on Claude Code's PATH.** A launcher finds Node where
   version managers and Homebrew put it, or asks the login shell. With none at
   all, it answers the MCP handshake itself and offers `install_runtime`. That

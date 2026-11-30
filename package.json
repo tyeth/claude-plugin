@@ -9,6 +9,7 @@
   },
   "scripts": {
     "test": "node test/plugin-paths.mjs && node test/launcher.mjs && node test/lifecycle.mjs",
+    "test:convert": "python3 -m unittest discover -s test -p \"*_test.py\"",
     "secrets": "gitleaks git . --config .gitleaks.toml --redact --no-banner"
   }
 }
