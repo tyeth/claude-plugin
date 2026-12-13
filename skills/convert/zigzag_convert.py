@@ -1874,6 +1874,130 @@ def _thread_warnings(report, rows, threads, max_de):
             report.add(f'No spool within deltaE {max_de:g} of {r["colour"]} ({r["objects"]} objects){near}: left as it is')
 
 
+# ================================================================ recolour ===
+#
+# A zigzag SVG with only its colours changed, to the spools of a thread list:
+# every shape, id and setting stays as zigzag wrote it, byte for byte, except
+# the paints (fill, stroke, gradient stops) and the thread codes in ids (t=,
+# stroke.t=), which are how zigzag stores a thread colour.
+
+_PAINT_ATTR = re.compile(r'(\s(?:fill|stroke|stop-color)\s*=\s*")(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})(")')
+_STYLE_ATTR = re.compile(r'(\sstyle\s*=\s*")([^"]*)(")')
+_STYLE_PAINT = re.compile(r'((?:^|;)\s*(?:fill|stroke|stop-color)\s*:\s*)(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})')
+_ID_ATTR = re.compile(r'(\sid\s*=\s*")([^"]*)(")')
+_ID_THREAD = re.compile(r'((?:^|[ _,;])(?:stroke\.)?t=)([0-9a-fA-F]{6})(?=$|[ _,;])')
+
+
+def svg_colours(text):
+    """Every colour a zigzag SVG sews, with how often: paints and t= codes."""
+    seen = {}
+    def note(c):
+        c = hex_colour(c)
+        if c:
+            seen[c] = seen.get(c, 0) + 1
+    for m in _PAINT_ATTR.finditer(text):
+        note(m.group(2))
+    for m in _STYLE_ATTR.finditer(text):
+        for p in _STYLE_PAINT.finditer(m.group(2)):
+            note(p.group(2))
+    for m in _ID_ATTR.finditer(text):
+        for t in _ID_THREAD.finditer(decode_illustrator_id(m.group(2))):
+            note(t.group(2))
+    return seen
+
+
+_SHAPE_TAG = re.compile(r'<(?:path|rect|circle|ellipse|polygon|polyline|line)\b[^>]*>')
+
+
+def _recolour_shapes(text, shapes, by_no):
+    """Per shape: {zigzag name or id (any case): spool number}. The shape's
+    fill (or its stroke, if it has no fill) and its own t= become the spool's."""
+    want = {k.lower(): v for k, v in shapes.items()}
+    # A name several shapes share is refused, with their ids to choose from.
+    hits = {}
+    for m in _SHAPE_TAG.finditer(text):
+        idm = re.search(r'\sid\s*=\s*"([^"]*)"', m.group(0))
+        if idm:
+            raw = idm.group(1)
+            key = raw.lower() if raw.lower() in want else parse_zigzag_id(raw)['name'].lower()
+            if key in want:
+                hits.setdefault(key, []).append(raw)
+    for key, ids in hits.items():
+        if len(ids) > 1:
+            raise ConvertError(f'--shape {key}: {len(ids)} shapes have that name; give one of their ids instead: {", ".join(ids)}')
+    done = {}
+    def tag(m):
+        t = m.group(0)
+        idm = re.search(r'\sid\s*=\s*"([^"]*)"', t)
+        if not idm:
+            return t
+        raw = idm.group(1)
+        key = raw.lower() if raw.lower() in want else parse_zigzag_id(raw)['name'].lower()
+        if key not in want:
+            return t
+        spool = by_no.get(want[key].lower())
+        if spool is None or not spool['hex']:
+            raise ConvertError(f'--shape {key}={want[key]}: there is no spool {want[key]} with a colour in the thread list.')
+        hx = spool['hex']
+        which = 'fill' if re.search(r'\sfill\s*=\s*"#', t) else 'stroke'
+        t = re.sub(r'(\s' + which + r'\s*=\s*")#[0-9a-fA-F]{3,6}(")', lambda p: p.group(1) + hx + p.group(2), t)
+        t = re.sub(r'((?:^|[ _,;])t=)[0-9a-fA-F]{6}(?=$|[ _,;"])', lambda p: p.group(1) + hx[1:], t)
+        done[key] = done.get(key, 0) + 1
+        return t
+    text = _SHAPE_TAG.sub(tag, text)
+    missing = [k for k in want if k not in done]
+    if missing:
+        raise ConvertError(f'--shape: no shape named {", ".join(missing)} in this SVG.')
+    return text, done
+
+
+def recolour_svg(text, threads, use=None, max_de=THREAD_MATCH_MAX_DE, shapes=None):
+    """-> (new text, rows). `use` maps a design colour to a spool number, for
+    the colours chosen by hand; the rest go to their nearest spool within
+    max_de, or stay as they are. `shapes` then sets single shapes, by zigzag
+    name or id, to a spool of their own."""
+    by_no = {t['no'].lower(): t for t in threads}
+    plan, rows = {}, []
+    done = {}
+    if shapes:  # first, while ids still read as written; their spool colours then map to themselves
+        text, done = _recolour_shapes(text, shapes, by_no)
+    for c, n in sorted(svg_colours(text).items(), key=lambda kv: -kv[1]):
+        row = {'colour': c, 'uses': n}
+        chosen = (use or {}).get(c)
+        if chosen:
+            t = by_no.get(chosen.lower())
+            if t is None:
+                raise ConvertError(f'--use {c}={chosen}: there is no spool {chosen} in the thread list.')
+            if not t['hex']:
+                raise ConvertError(f'--use {c}={chosen}: spool {chosen} has no colour yet.')
+            plan[c] = t
+            row.update(no=t['no'], drawer=t.get('drawer'), threadHex=t['hex'], deltaE=round(delta_e2000(c, t['hex']), 1), how='chosen')
+        else:
+            best = nearest_thread(c, threads)
+            if best and best[1] <= max_de:
+                plan[c] = best[0]
+                row.update(no=best[0]['no'], drawer=best[0].get('drawer'), threadHex=best[0]['hex'], deltaE=round(best[1], 1), how='nearest')
+            else:
+                row.update(how='kept: no close spool', nearest=best[0]['no'] if best else None,
+                           deltaE=round(best[1], 1) if best else None)
+        rows.append(row)
+    swap = lambda c: plan[hex_colour(c)]['hex'] if hex_colour(c) in plan else c
+    text = _PAINT_ATTR.sub(lambda m: m.group(1) + swap(m.group(2)) + m.group(3), text)
+    text = _STYLE_ATTR.sub(lambda m: m.group(1) + _STYLE_PAINT.sub(lambda p: p.group(1) + swap(p.group(2)), m.group(2)) + m.group(3), text)
+    def fix_id(m):
+        raw = m.group(2)
+        if '_x' in raw and re.search(r'_x[0-9A-Fa-f]{2}_', raw):
+            return m.group(0)  # (an Illustrator-escaped id: left as it is)
+        return m.group(1) + _ID_THREAD.sub(lambda t: t.group(1) + swap('#' + t.group(2))[1:], raw) + m.group(3)
+    text = _ID_ATTR.sub(fix_id, text)
+    if shapes:
+        spool_of = {k.lower(): v for k, v in shapes.items()}
+        for name, n in done.items():
+            no = spool_of[name]
+            rows.append({'shape': name, 'elements': n, 'no': no, 'threadHex': by_no[no.lower()]['hex'], 'how': 'shape chosen'})
+    return text, rows
+
+
 # ===================================================================== CLI ===
 
 def _write(path, text, overwrite):
@@ -1935,6 +2059,17 @@ def main(argv=None):
     t = sub.add_parser('threads', help='which spool of a thread list each colour of a design would sew in (changes nothing)')
     t.add_argument('list', help='the thread list (JSON)')
     t.add_argument('design', nargs='?', help='an SVG or .stitchslop; without one, the list itself is checked')
+    rc = sub.add_parser('recolour', help='a zigzag SVG with only its colours changed, to the spools of a thread list')
+    rc.add_argument('svg')
+    rc.add_argument('--threads', metavar='LIST', required=True, help='the thread list (JSON)')
+    rc.add_argument('--use', action='append', default=[], metavar='#RRGGBB=NO',
+                    help='sew this design colour in this spool (repeat for more); the rest go to their nearest spool')
+    rc.add_argument('--shape', action='append', default=[], metavar='NAME=NO',
+                    help='sew one shape (by its zigzag name, e.g. "trace 8", or its id) in this spool; repeat for more')
+    rc.add_argument('-o', '--out', help='the SVG to write (default: beside the input, -threads.svg)')
+    rc.add_argument('--overwrite', action='store_true')
+    rc.add_argument('--min-confidence', choices=CONFIDENCE, default='medium')
+    rc.add_argument('--max-delta-e', type=float, default=THREAD_MATCH_MAX_DE)
     for p in (a, b, t):
         if p is not t:
             p.add_argument('--threads', metavar='LIST', help='sew in the spools of this thread list (JSON): each colour '
@@ -1976,6 +2111,28 @@ def main(argv=None):
             out = args.out or _default_out(args.project, '.svg')
             _write(out, text, args.overwrite)
             result = {'ok': True, 'wrote': os.path.abspath(out), **summary, 'warnings': report.lines()}
+        elif args.cmd == 'recolour':
+            use = {}
+            for u in args.use:
+                c, _, no = u.partition('=')
+                if not hex_colour(c) or not no:
+                    raise ConvertError(f'--use {u}: give it as #rrggbb=spool number.')
+                use[hex_colour(c)] = no.strip()
+            name, threads = load_threads(args.threads, args.min_confidence)
+            with open(args.svg, encoding='utf-8') as f:
+                text = f.read()
+            shapes = {}
+            for u in args.shape:
+                nm, _, no = u.rpartition('=')
+                if not nm or not no:
+                    raise ConvertError(f'--shape {u}: give it as shape name=spool number.')
+                shapes[nm.strip()] = no.strip()
+            new, rows = recolour_svg(text, threads, use, args.max_delta_e, shapes)
+            out = args.out or os.path.splitext(args.svg)[0] + '-threads.svg'
+            _write(out, new, args.overwrite)
+            result = {'ok': True, 'wrote': os.path.abspath(out), 'threadList': name, 'colours': rows,
+                      'spoolsUsed': sorted({r['no'] for r in rows if r.get('threadHex')}),
+                      'kept': [r['colour'] for r in rows if not r.get('threadHex')]}
         elif args.cmd == 'threads':
             name, threads = load_threads(args.list, args.min_confidence)
             rows = None

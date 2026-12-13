@@ -520,6 +520,37 @@ class ThreadLists(unittest.TestCase):
             self.assertEqual(json.loads(r.stdout)['spools'], 4)
 
 
+class Recolour(unittest.TestCase):
+    """A zigzag SVG with only its colours changed, to a thread list's spools."""
+
+    def test_only_colours_change(self):
+        threads = [{'no': 'A', 'hex': '#ed171f'}, {'no': 'B', 'hex': '#0b3d91'}, {'no': 'W', 'hex': '#f0f0f0'}]
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg"><path id="Plate_fill_t=ee1820_o=1" fill="#EFE3B9" d="M0 0"/>'
+               '<path id="Sea_fill" style="fill:#0c3e92;stroke:#00ff00" d="M0 0"/></svg>')
+        out, rows = z.recolour_svg(svg, threads, use={'#efe3b9': 'W'})
+        self.assertIn('id="Plate_fill_t=ed171f_o=1"', out)       # the thread code in the id: nearest spool
+        self.assertIn('fill="#f0f0f0"', out)                     # chosen by hand
+        self.assertIn('fill:#0b3d91;stroke:#00ff00', out)        # nearest; a far colour is kept
+        self.assertEqual({r['colour']: r.get('no') for r in rows},
+                         {'#ee1820': 'A', '#efe3b9': 'W', '#0c3e92': 'B', '#00ff00': None})
+        with self.assertRaises(z.ConvertError):
+            z.recolour_svg(svg, threads, use={'#efe3b9': 'nope'})
+
+    def test_single_shapes_by_name_or_id(self):
+        threads = [{'no': 'G', 'hex': '#0f9d65'}, {'no': 'D', 'hex': '#00673e'}]
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg"><path id="Hill_fill_o=1" fill="#008777" d="M0 0"/>'
+               '<path id="Field_fill_t=008777_o=2" fill="#008777" d="M0 0"/>'
+               '<path id="trace_0_fill_o=3" fill="#008777" d="M0 0"/><path id="trace_0_fill_o=4" fill="#008777" d="M0 0"/></svg>')
+        out, _ = z.recolour_svg(svg, threads, use={'#008777': 'G'}, shapes={'Hill': 'D', 'trace_0_fill_o=4': 'D'})
+        self.assertIn('id="Hill_fill_o=1" fill="#00673e"', out)            # the shape's own spool
+        self.assertIn('id="Field_fill_t=0f9d65_o=2" fill="#0f9d65"', out)  # the rest of its colour: the colour's
+        self.assertIn('id="trace_0_fill_o=3" fill="#0f9d65"', out)
+        self.assertIn('id="trace_0_fill_o=4" fill="#00673e"', out)         # by id, where names repeat
+        with self.assertRaises(z.ConvertError) as e:                       # a shared name is refused
+            z.recolour_svg(svg, threads, shapes={'trace 0': 'D'})
+        self.assertIn('trace_0_fill_o=3', str(e.exception))
+
+
 class CommandLine(unittest.TestCase):
     def run_cli(self, *args):
         r = subprocess.run([sys.executable, '-I', SCRIPT, *args], capture_output=True, text=True, encoding='utf-8')
